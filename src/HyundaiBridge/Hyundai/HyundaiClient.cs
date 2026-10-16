@@ -9,7 +9,7 @@ using Microsoft.Extensions.Logging;
 
 namespace HyundaiBridge.Hyundai;
 
-internal sealed class HyundaiClient(HttpClient http, SessionStore store, string username, string password,
+internal sealed class HyundaiClient(HttpClient http, HttpClient apiHttp, SessionStore store, string username, string password,
     ILogger<HyundaiClient> logger, TimeProvider time, string? pin = null) : IDisposable
 {
     private const string Idp = "https://idpconnect-eu.hyundai.com";
@@ -482,7 +482,9 @@ internal sealed class HyundaiClient(HttpClient http, SessionStore store, string 
         string? failure = null;
         try
         {
-            var response = await http.SendAsync(request, cancellationToken);
+            // IDP login needs its cookie jar; CCI/GSPA use only their explicit token headers.
+            var transport = request.RequestUri?.Host is "cci-api-eu.hyundai.com" or "gspa-ccs-eu.hyundai.com" ? apiHttp : http;
+            var response = await transport.SendAsync(request, cancellationToken);
             status = (int)response.StatusCode;
             if (response.StatusCode == HttpStatusCode.TooManyRequests)
             {

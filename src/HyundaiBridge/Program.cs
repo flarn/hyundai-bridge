@@ -51,7 +51,9 @@ using var handler = new HttpClientHandler
     AllowAutoRedirect = false, UseCookies = true, CookieContainer = new CookieContainer()
 };
 using var http = new HttpClient(handler) { Timeout = TimeSpan.FromSeconds(35) };
-using var client = new HyundaiClient(http, new SessionStore(directory), username, password,
+using var apiHandler = new HttpClientHandler { AllowAutoRedirect = false, UseCookies = false };
+using var apiHttp = new HttpClient(apiHandler) { Timeout = TimeSpan.FromSeconds(35) };
+using var client = new HyundaiClient(http, apiHttp, new SessionStore(directory), username, password,
     logs.CreateLogger<HyundaiClient>(), TimeProvider.System, pin);
 try
 {

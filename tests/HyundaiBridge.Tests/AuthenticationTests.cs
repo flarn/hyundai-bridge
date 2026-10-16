@@ -14,6 +14,8 @@ public sealed class AuthenticationTests
     public async Task PasswordLoginEncryptsPasswordAndReturnsNormalizedVehicles()
     {
         using var fixture = new Fixture();
+        using var apiHandler = new ScriptedHttp();
+        using var api = new HttpClient(apiHandler);
         using var rsa = RSA.Create(2048);
         var key = rsa.ExportParameters(false);
         fixture.Http.Enqueue(request =>
@@ -39,7 +41,7 @@ public sealed class AuthenticationTests
             redirect.Headers.Location = new Uri("https://oneapp.hyundai.com/redirect?code=code%2Bvalue");
             return redirect;
         });
-        fixture.Http.Enqueue(request =>
+        apiHandler.Enqueue(request =>
         {
             Assert.Equal(HttpMethod.Post, request.Method);
             Assert.Equal("/auth/v1/token", request.RequestUri!.AbsolutePath);
@@ -48,7 +50,7 @@ public sealed class AuthenticationTests
             Assert.Equal("com.hyundai.oneapp.eu", request.Headers.GetValues("client-id").Single());
             return Response(Tokens);
         });
-        fixture.Http.Enqueue(request =>
+        apiHandler.Enqueue(request =>
         {
             Assert.Equal("cci-access", request.Headers.Authorization!.Parameter);
             Assert.Equal("nonccs", request.Headers.GetValues("Authentication").Single());
@@ -56,8 +58,10 @@ public sealed class AuthenticationTests
             return Response(Vehicles);
         });
 
-        using var client = fixture.Client();
+        using var client = fixture.Client(api: api);
         var vehicles = await client.GetVehiclesAsync(CancellationToken.None);
+        Assert.Equal(3, fixture.Http.RequestCount);
+        Assert.Equal(2, apiHandler.RequestCount);
         var vehicle = Assert.Single(vehicles);
         Assert.Equal("vehicle-a", vehicle.VehicleId);
         Assert.Equal("SANITIZED-VIN", vehicle.Vin);
@@ -79,6 +83,21 @@ public sealed class AuthenticationTests
         var diagnostics = JsonSerializer.Serialize(status);
         foreach (var secret in new[] { "cci-access", "refresh-secret", "nonccs", "test-password", "code+value", "SANITIZED-VIN", "test@example.invalid" })
             Assert.DoesNotContain(secret, diagnostics);
+    }
+
+    [Fact]
+    public async Task RefreshAndDiscoveryUseApiTransportWithoutIdentityCookies()
+    {
+        using var fixture = new Fixture();
+        await fixture.Store.SaveAsync(fixture.Session(fixture.Clock.Now), CancellationToken.None);
+        using var apiHandler = new ScriptedHttp();
+        using var api = new HttpClient(apiHandler);
+        apiHandler.Enqueue(_ => Response(Tokens));
+        apiHandler.Enqueue(_ => Response(Vehicles));
+        using var client = fixture.Client(api: api);
+        Assert.Single(await client.GetVehiclesAsync(CancellationToken.None));
+        Assert.Equal(0, fixture.Http.RequestCount);
+        Assert.Equal(2, apiHandler.RequestCount);
     }
 
     [Fact]
@@ -339,7 +358,7 @@ internal sealed class Fixture : IDisposable
         Store = new SessionStore(Directory);
         transport = new HttpClient(Http);
     }
-    internal HyundaiClient Client(string? pin = null) => new(transport, Store, "test@example.invalid", "test-password", Log, Clock, pin);
+    internal HyundaiClient Client(string? pin = null, HttpClient? api = null) => new(transport, api ?? transport, Store, "test@example.invalid", "test-password", Log, Clock, pin);
     internal HyundaiSession Session(DateTimeOffset? expires = null)
     {
         using var document = JsonDocument.Parse(AuthenticationTests.Tokens);

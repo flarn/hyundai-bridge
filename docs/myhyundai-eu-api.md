@@ -94,3 +94,9 @@ Existing session persistence, bounded renewal and vehicle command handling remai
 Protocol source and independent Hyundai test vector:
 [upstream correction 97668164](https://github.com/Hyundai-Kia-Connect/hyundai_kia_connect_api/commit/97668164cf9a61ca1f351178797ff9159d05960c).
 Local synthetic tests and actual Hyundai verification are recorded separately.
+
+The IDP browser login keeps a cookie jar. CCI and GSPA use a separate HTTP
+transport without automatic cookies, keeping their explicit token headers
+independent of cookies returned during login or renewal. The production check
+found that an unsigned legacy discovery worked with the saved token after a
+restart, while discovery immediately following login failed with the shared jar.
