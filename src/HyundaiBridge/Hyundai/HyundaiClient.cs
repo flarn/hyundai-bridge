@@ -256,7 +256,7 @@ internal sealed class HyundaiClient(HttpClient http, SessionStore store, string 
         if (pinRejected) throw new HyundaiException("PIN verification was rejected; check configuration and restart before retrying.");
         if (controlToken is not null && controlExpiresAt > time.GetUtcNow().AddSeconds(30)) return;
         if (string.IsNullOrEmpty(pin)) throw new HyundaiException("Configure HYUNDAI_PIN for remote controls.");
-        using var request = CciRequest(HttpMethod.Post, "v1/auth/pin", session!);
+        using var request = CciAuthRequest("v1/pin", session!);
         request.Content = JsonContent.Create(new { pin });
         using var response = await SendAsync(request, "control-auth", cancellationToken);
         var data = await ReadJsonAsync(response, "Remote control authentication", cancellationToken);
@@ -285,7 +285,7 @@ internal sealed class HyundaiClient(HttpClient http, SessionStore store, string 
     private async Task EnsureCcsAsync(CancellationToken cancellationToken)
     {
         if (ccsToken is not null && ccsExpiresAt > time.GetUtcNow().AddMinutes(2)) return;
-        using var request = CciRequest(HttpMethod.Post, "v1/auth/token-exchange?serviceType=CCS", session!);
+        using var request = CciAuthRequest("v1/token-exchange?serviceType=CCS", session!);
         request.Content = new ByteArrayContent([]);
         using var response = await SendAsync(request, "ccs-exchange", cancellationToken);
         var data = await ReadJsonAsync(response, "Vehicle token exchange", cancellationToken);
@@ -338,7 +338,7 @@ internal sealed class HyundaiClient(HttpClient http, SessionStore store, string 
         }
         try
         {
-            using var request = CciRequest(HttpMethod.Post, "v2/auth/token-refresh", session);
+            using var request = CciAuthRequest("v2/token-refresh", session);
             request.Content = JsonContent.Create(session.RefreshPayload());
             using var response = await SendAsync(request, "refresh", cancellationToken);
             var data = await ReadJsonAsync(response, "Token refresh", cancellationToken);
@@ -424,7 +424,7 @@ internal sealed class HyundaiClient(HttpClient http, SessionStore store, string 
                 throw new HyundaiException("Account consent is required. Accept the terms in the official MyHyundai app/browser, then retry.");
             throw new HyundaiException("Hyundai did not authorize the account. Check credentials, consent or changed authentication flow.");
         }
-        using var exchange = CciRequest(HttpMethod.Post, "v1/auth/token?code=" + Uri.EscapeDataString(code), null, deviceId);
+        using var exchange = CciAuthRequest("v1/token?code=" + Uri.EscapeDataString(code), null, deviceId);
         exchange.Content = new ByteArrayContent([]);
         using var exchangeResponse = await SendAsync(exchange, "exchange", cancellationToken);
         var data = await ReadJsonAsync(exchangeResponse, "Authentication token exchange", cancellationToken);
@@ -472,6 +472,11 @@ internal sealed class HyundaiClient(HttpClient http, SessionStore store, string 
     {
         if (apiNotBefore > time.GetUtcNow())
             throw new HyundaiException("Hyundai API cooldown is active.", 429, apiNotBefore - time.GetUtcNow());
+        if (request.RequestUri is { Host: "cci-api-eu.hyundai.com" } uri && uri.AbsolutePath.StartsWith("/auth/", StringComparison.Ordinal))
+        {
+            var body = request.Content is null ? "" : await request.Content.ReadAsStringAsync(cancellationToken);
+            CciFingerprint.Sign(request, time.GetUtcNow(), body);
+        }
         var started = time.GetTimestamp();
         int? status = null;
         string? failure = null;
@@ -495,6 +500,13 @@ internal sealed class HyundaiClient(HttpClient http, SessionStore store, string 
         }
         catch (HttpRequestException) { failure = "network"; throw; }
         finally { Statistics.RequestCompleted(operation, status, time.GetElapsedTime(started), failure); }
+    }
+
+    private static HttpRequestMessage CciAuthRequest(string path, HyundaiSession? credentials, string? deviceId = null)
+    {
+        var request = CciRequest(HttpMethod.Post, path, credentials, deviceId);
+        request.RequestUri = new Uri("https://cci-api-eu.hyundai.com/auth/" + path);
+        return request;
     }
 
     private static HttpRequestMessage CciRequest(HttpMethod method, string path, HyundaiSession? credentials, string? deviceId = null)

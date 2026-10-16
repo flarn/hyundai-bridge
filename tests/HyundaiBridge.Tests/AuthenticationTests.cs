@@ -42,6 +42,8 @@ public sealed class AuthenticationTests
         fixture.Http.Enqueue(request =>
         {
             Assert.Equal(HttpMethod.Post, request.Method);
+            Assert.Equal("/auth/v1/token", request.RequestUri!.AbsolutePath);
+            Assert.True(request.Headers.Contains("X-Fingerprint"));
             Assert.Equal("?code=code%2Bvalue", request.RequestUri!.Query);
             Assert.Equal("com.hyundai.oneapp.eu", request.Headers.GetValues("client-id").Single());
             return Response(Tokens);
@@ -109,7 +111,8 @@ public sealed class AuthenticationTests
         await fixture.Store.SaveAsync(initial, CancellationToken.None);
         fixture.Http.Enqueue(async request =>
         {
-            Assert.Equal("/domain/api/v2/auth/token-refresh", request.RequestUri!.AbsolutePath);
+            Assert.Equal("/auth/v2/token-refresh", request.RequestUri!.AbsolutePath);
+            Assert.True(request.Headers.Contains("X-Fingerprint"));
             using var body = JsonDocument.Parse(await request.Content!.ReadAsStringAsync());
             Assert.Equal("refresh-secret", body.RootElement.GetProperty("refreshToken").GetString());
             Assert.Equal("exch-refresh", body.RootElement.GetProperty("exchangeableRefreshToken").GetString());

@@ -75,7 +75,8 @@ public sealed class VehicleCommandTests
         Exchange(f);
         f.Http.Enqueue(async request =>
         {
-            Assert.Equal("/domain/api/v1/auth/pin", request.RequestUri!.AbsolutePath);
+            Assert.Equal("/auth/v1/pin", request.RequestUri!.AbsolutePath);
+            Assert.True(request.Headers.Contains("X-Fingerprint"));
             using var body = JsonDocument.Parse(await request.Content!.ReadAsStringAsync());
             Assert.Equal("1234", body.RootElement.GetProperty("pin").GetString());
             return Response(PinResponse);

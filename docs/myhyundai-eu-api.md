@@ -19,9 +19,9 @@ Sources inspected at fixed commits:
 
 The OneApp OAuth client is `4f4953b5-02e1-4dbc-8599-87e983ee1be5`; redirect URI `https://oneapp.hyundai.com/redirect`. It is a public app identifier, not a user secret. The vehicle API uses CCI/GSPA. Live inspection on 2026-10-06 shows that the authorize GET still redirects through `https://prd.eu-ccapi.hyundai.com:8080/web/v1/user/authorize`; allow this Hyundai identity page during cookie setup. This does not select the legacy vehicle API.
 
-The inspected [password flow](https://github.com/Hyundai-Kia-Connect/hyundai_kia_connect_api/blob/daca6876e98d33815b8c7611fc38f5ec24c8355a/hyundai_kia_connect_api/GspaApiEU.py#L357) establishes IDP cookies through OAuth authorize, retrieves an RSA JWK from `/auth/api/v1/accounts/certs`, and posts `/auth/account/signin` with hex RSA PKCS#1 v1.5 encrypted password and key id. Signin redirects with a code; do not follow or log that credential-bearing redirect. Exchange the code via CCI `POST v1/auth/token?code=...`.
+The inspected [password flow](https://github.com/Hyundai-Kia-Connect/hyundai_kia_connect_api/blob/daca6876e98d33815b8c7611fc38f5ec24c8355a/hyundai_kia_connect_api/GspaApiEU.py#L357) establishes IDP cookies through OAuth authorize, retrieves an RSA JWK from `/auth/api/v1/accounts/certs`, and posts `/auth/account/signin` with hex RSA PKCS#1 v1.5 encrypted password and key id. Signin redirects with a code; do not follow or log that credential-bearing redirect. Exchange the code via CCI `POST /auth/v1/token?code=...`.
 
-Keep the complete returned token set: access/refresh, non-CCS access/refresh, exchangeable access/refresh and ID token. CCI refresh is `POST v2/auth/token-refresh`, JSON containing that set. Persist rotated tokens. CCI `expiresIn` and CCS `expiresTime` are separate relative lifetimes; a CCS lifetime must not be used to assume that CCI remains valid. A refresh `4111` means credentials expired in upstream reports. Do not fall back to repeated password login on outages or arbitrary errors.
+Keep the complete returned token set: access/refresh, non-CCS access/refresh, exchangeable access/refresh and ID token. CCI refresh is `POST /auth/v2/token-refresh`, JSON containing that set. Persist rotated tokens. CCI `expiresIn` and CCS `expiresTime` are separate relative lifetimes; a CCS lifetime must not be used to assume that CCI remains valid. A refresh `4111` means credentials expired in upstream reports. Do not fall back to repeated password login on outages or arbitrary errors.
 
 CCI headers include app package `com.hyundai.oneapp.eu`, client version/OS/device metadata, locale, timezone, and, when authenticated, Bearer authorization plus `Authentication`, `exchangeable-token` and `non-ccs-token`. Use a stable locally stored device UUID. The initial implementation keeps upstream authorize `country=de&lang=en` because this is the observed protocol shape; it is not a Swedish-account restriction. CCI requests use `SV` / `sv`.
 
@@ -29,7 +29,7 @@ Discovery reads `GET v1/vehicle/available-vehicles?detail=true`. Normalize the `
 
 ## State and commands
 
-[GSPA](https://github.com/Hyundai-Kia-Connect/hyundai_kia_connect_api/blob/daca6876e98d33815b8c7611fc38f5ec24c8355a/hyundai_kia_connect_api/GspaApiEU.py) exchanges CCI credentials through `v1/auth/token-exchange?serviceType=CCS`. GSPA requests need CCS Bearer credentials, CCSP identifiers, device/protocol headers and matched `X-Stamp` / `X-Request-Id`. The stamp/response cryptography is reverse engineered from the app SDK. It must remain wholly inside the .NET Hyundai adapter; implementing CCI alone is insufficient for vehicle state.
+[GSPA](https://github.com/Hyundai-Kia-Connect/hyundai_kia_connect_api/blob/daca6876e98d33815b8c7611fc38f5ec24c8355a/hyundai_kia_connect_api/GspaApiEU.py) exchanges CCI credentials through `/auth/v1/token-exchange?serviceType=CCS`. GSPA requests need CCS Bearer credentials, CCSP identifiers, device/protocol headers and matched `X-Stamp` / `X-Request-Id`. The stamp/response cryptography is reverse engineered from the app SDK. It must remain wholly inside the .NET Hyundai adapter; implementing CCI alone is insufficient for vehicle state.
 
 Cached state: `status/vehicles/{carId}/stored-status`, with timestamped CCS2 `state.Vehicle` data. Do not confuse HVAC set temperature with measured cabin temperature. Missing fields and battery sentinel values must normalize to null. Preserve the source vehicle timestamp and separately record bridge retrieval time. EU Kia CCS2 fixtures exist, but inspected fixtures do not establish an IONIQ 9-specific schema or model-wide support.
 
@@ -44,7 +44,7 @@ Upstream remote endpoints under `remote/vehicles/{carId}/`:
 | Charge start/stop | `charge` | start/stop |
 | AC/DC limits | `charge-target` | set with separate AC/DC targets |
 
-Some controls require CCI PIN verification (`v1/auth/pin`) and a short-lived control token. Incorrect PIN attempts can lock access; never retry a PIN blindly. Auth class is endpoint-specific. Remote climate is delayed and cached: do not claim real-time heating/cooling. Upstream charge-limit numbers accept 50–100 in steps of 10; actual per-vehicle limits and climate bounds still need verification before exposing writable HA entities.
+Some controls require CCI PIN verification (`/auth/v1/pin`) and a short-lived control token. Incorrect PIN attempts can lock access; never retry a PIN blindly. Auth class is endpoint-specific. Remote climate is delayed and cached: do not claim real-time heating/cooling. Upstream charge-limit numbers accept 50–100 in steps of 10; actual per-vehicle limits and climate bounds still need verification before exposing writable HA entities.
 
 GSPA submissions can return HTTP 202 with `metaInfo` and SID/service SID. Result polling uses `status/vehicles/{carId}/update-status?path=gspa/v1/remote/vehicles`; states include WAIT/SUCCESS/FAILURE/TIMEOUT. Upstream polling is vehicle/path scoped, so serialize commands for a vehicle to avoid miscorrelation. A command accepted without a result handle is not completed. Never blindly retry a control after an ambiguous transport timeout.
 
@@ -69,7 +69,7 @@ charging start/stop. Control requests use `command=start|stop`; climate includes
 `windshieldFrontDefogState` as a boolean. Omitting temperature type/unit can cause
 the backend to ignore the requested temperature in upstream live reports.
 
-CCI `v1/auth/pin` returns `isMatched` plus `controlTokenInfo.controlToken` and a
+CCI `/auth/v1/pin` returns `isMatched` plus `controlTokenInfo.controlToken` and a
 relative `expiresTime` in seconds. PIN-gated requests carry this token in both
 Authorization and AuthorizationCCSP; prewakeup and result reads use CCS bearer
 authentication. Result polling is vehicle/path scoped; require an accepted SID
@@ -81,3 +81,16 @@ PIN is not resubmitted during this process lifetime. Short-lived control tokens
 stay in memory; the existing confidential CCI session survives restarts. Fresh
 status completes only when the actual vehicle timestamp advances. None of this
 release's scripted HTTP tests establishes live vehicle-command acceptance.
+
+## CCI authentication signing — 2026-10-16
+
+Hyundai enabled a fingerprint gate on its EU authentication endpoints on
+2026-10-14. The bridge signs code exchange, refresh, CCS exchange and PIN
+verification under `/auth/` with `X-Timestamp` and `X-Fingerprint`. The HMAC
+covers the matching OneApp 1.4.0 identity and exact request body with ASCII
+whitespace removed. Credentials, response bodies and signing headers are not logged.
+Existing session persistence, bounded renewal and vehicle command handling remain.
+
+Protocol source and independent Hyundai test vector:
+[upstream correction 97668164](https://github.com/Hyundai-Kia-Connect/hyundai_kia_connect_api/commit/97668164cf9a61ca1f351178797ff9159d05960c).
+Local synthetic tests and actual Hyundai verification are recorded separately.

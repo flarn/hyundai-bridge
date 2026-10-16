@@ -283,7 +283,8 @@ public sealed class VehicleStateTests
         fixture.Http.Enqueue(request =>
         {
             Assert.Equal(HttpMethod.Post, request.Method);
-            Assert.Equal("/domain/api/v1/auth/token-exchange", request.RequestUri!.AbsolutePath);
+            Assert.Equal("/auth/v1/token-exchange", request.RequestUri!.AbsolutePath);
+            Assert.True(request.Headers.Contains("X-Fingerprint"));
             Assert.Equal("?serviceType=CCS", request.RequestUri.Query);
             return AuthenticationTests.Response(JsonSerializer.Serialize(new { accessToken = CcsToken, expiresTime = 86400 }));
         });
