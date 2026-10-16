@@ -412,3 +412,36 @@ This verifies configuration and command advertisement, not acceptance of the
 PIN by Hyundai. No physical control or wake request was sent. Live PIN
 authentication and command completion remain unverified; production HA was not
 inspected or updated during this activation.
+
+## EU fingerprint authentication and cookie separation — 2026-10-16
+
+Code `e8acac2` (includes `21a4aa0`), linux/amd64 image
+`registry.local/hyundai-bridge:20261016-auth-e8acac2`, deployed by digest
+`sha256:cfac289cef9361edb0c5946518e3da2651ced113a56423073aa47e4ad4deefef`.
+The EU auth gate introduced on October 14 rejected the old exchange and
+refresh routes with HTTP 400. Auth requests now use the signed `/auth/`
+endpoints. IDP login retains cookies; CCI/GSPA have a separate cookieless
+transport with explicit credentials, preventing the first discovery failure
+observed immediately after login with a shared cookie jar.
+
+90 targeted synthetic tests passed: authentication, token persistence/renewal,
+independent fingerprint vector/body signing, separate transports, cached state
+and existing vehicle-command behavior. Docker release build passed.
+
+Real Hyundai verification at 12:50 UTC:
+
+- Fresh password login, CCI exchange, discovery, CCS exchange and stored status
+  succeeded in one startup; one linked vehicle, MQTT connected.
+- A controlled renewal test expired only local expiry metadata while stopped,
+  preserving the actual token set. Refresh returned HTTP 200, followed by HTTP
+  200 discovery, CCS exchange and stored status. Statistics showed one renewal
+  and zero password logins. The renewed session was persisted with owner 1654
+  and mode 0600; its server-provided expiry was restored by the successful refresh.
+- Home Assistant `sensor.ioniq_9_battery` read 53 and updated at 12:50:28 UTC.
+- No wake or physical vehicle-control command was issued for verification.
+
+Existing credentials, port, command journal and persistent volume were kept.
+Private session backups remain in `/data`; do not copy them into this repository.
+Compose backup: `/opt/ha-bridges/hyundai-bridge/compose.yaml.before-auth-20261016`.
+The old image cannot satisfy the new upstream auth gate; reverting it does not
+restore authentication. No tokens or authentication response bodies are recorded.
