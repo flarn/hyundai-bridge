@@ -2,7 +2,7 @@ const text = (id, value) => { document.getElementById(id).textContent = value; }
 const dateFormat = new Intl.DateTimeFormat('sv-SE', { month:'short', day:'numeric', hour:'2-digit', minute:'2-digit', second:'2-digit' });
 const date = value => value ? dateFormat.format(new Date(value)) : '—';
 const number = value => value == null ? '—' : new Intl.NumberFormat('sv-SE').format(value);
-const operations = { 'stored-status':'Hämta cachad bilstatus', 'ccs-exchange':'Skapa fordonsession', discovery:'Hämta fordonslista', refresh:'Förnya session', certificate:'Hämta inloggningscertifikat', signin:'Logga in', exchange:'Skapa session', authorize:'Auktorisera inloggning' };
+const operations = { 'stored-status':'Hämta cachad bilstatus', 'stored-location':'Hämta cachad bilposition', 'ccs-exchange':'Skapa fordonsession', discovery:'Hämta fordonslista', refresh:'Förnya session', certificate:'Hämta inloggningscertifikat', signin:'Logga in', exchange:'Skapa session', authorize:'Auktorisera inloggning' };
 const outcomes = { network:'Nätfel', timeout:'Timeout', cancelled:'Avbrutet' };
 const pill = (id, label, state) => { const el = document.getElementById(id); el.textContent = label; el.className = 'pill' + (state == null ? '' : state ? ' ok' : ' error'); };
 let lastResponses = "";

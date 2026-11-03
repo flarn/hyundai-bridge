@@ -126,6 +126,7 @@ internal sealed class HyundaiClient(HttpClient http, HttpClient apiHttp, Session
                     throw new HyundaiException("Hyundai cached vehicle status was rejected by the backend.");
                 Statistics.VehicleResponseReceived(vehicle.VehicleId, vehicle.Model, StatusResponseRedactor.Redact(data));
                 var state = VehicleStateParser.Parse(VehicleStateParser.At(data, "data"), vehicle, time.GetUtcNow());
+                state = await ReadCachedLocationAsync(vehicle.VehicleId, state, cancellationToken);
                 logger.LogInformation("Cached vehicle state retrieved");
                 lastStates[vehicle.VehicleId] = state;
                 return state;
@@ -133,6 +134,28 @@ internal sealed class HyundaiClient(HttpClient http, HttpClient apiHttp, Session
             throw new HyundaiException("Cached vehicle state failed after credential renewal.");
         }
         finally { gate.Release(); }
+    }
+
+    private async Task<VehicleState> ReadCachedLocationAsync(string vehicleId, VehicleState state,
+        CancellationToken cancellationToken)
+    {
+        try
+        {
+            using var request = GspaRequest(HttpMethod.Get, vehicleId,
+                "location/vehicles/" + Uri.EscapeDataString(vehicleId) + "/stored-status");
+            using var response = await SendAsync(request, "stored-location", cancellationToken);
+            if (response.StatusCode == HttpStatusCode.Unauthorized) ccsToken = null;
+            var data = await ReadJsonAsync(response, "Cached vehicle location", cancellationToken);
+            RequireGspaSuccess(data);
+            return VehicleStateParser.WithLocation(state, VehicleStateParser.At(data, "data"));
+        }
+        catch (Exception error) when (error is HyundaiException or HttpRequestException ||
+            error is OperationCanceledException && !cancellationToken.IsCancellationRequested)
+        {
+            // Optional location must not discard a successful vehicle-status read.
+            logger.LogWarning("Cached vehicle location failed: {FailureType}", error.GetType().Name);
+            return state;
+        }
     }
 
     private HttpRequestMessage GspaRequest(HttpMethod method, string vehicleId, string path, bool control = false)

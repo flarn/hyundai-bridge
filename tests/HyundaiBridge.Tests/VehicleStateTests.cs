@@ -289,6 +289,7 @@ public sealed class VehicleStateTests
             return AuthenticationTests.Response(JsonSerializer.Serialize(new { accessToken = CcsToken, expiresTime = 86400 }));
         });
         for (var i = 0; i < 2; i++)
+        {
             fixture.Http.Enqueue(request =>
             {
                 Assert.Equal(HttpMethod.Get, request.Method);
@@ -299,12 +300,24 @@ public sealed class VehicleStateTests
                 Assert.Equal(new GspaStamp().Compute(id, fixture.Clock.Now.ToUnixTimeSeconds(), "user-secret"), request.Headers.GetValues("X-Stamp").Single());
                 return AuthenticationTests.Response("{\"metaInfo\":{\"retCode\":\"S\"},\"data\":" + Payload + "}");
             });
+            fixture.Http.Enqueue(request =>
+            {
+                Assert.Equal(HttpMethod.Get, request.Method);
+                Assert.Equal("/gspa/v1/location/vehicles/vehicle-a/stored-status", request.RequestUri!.AbsolutePath);
+                Assert.Equal(CcsToken, request.Headers.Authorization!.Parameter);
+                Assert.False(request.Headers.Contains("AuthorizationCCSP"));
+                var id = request.Headers.GetValues("X-Request-Id").Single();
+                Assert.Equal(new GspaStamp().Compute(id, fixture.Clock.Now.ToUnixTimeSeconds(), "user-secret"), request.Headers.GetValues("X-Stamp").Single());
+                return AuthenticationTests.Response("""{"metaInfo":{"retCode":"S"},"data":{"coord":{"lat":12.5,"lon":34.5},"time":"20261006110000"}}""");
+            });
+        }
         using var client = fixture.Client();
         await client.GetStateAsync(Vehicle, CancellationToken.None);
         fixture.Clock.Now += TimeSpan.FromMinutes(10);
         var state = await client.GetStateAsync(Vehicle, CancellationToken.None);
         Assert.Equal(73, state.BatteryPercent);
-        Assert.Equal(3, fixture.Http.RequestCount);
+        Assert.Equal(12.5, state.Latitude); Assert.Equal(34.5, state.Longitude);
+        Assert.Equal(5, fixture.Http.RequestCount);
         Assert.Equal(0, fixture.Http.Remaining);
         Assert.DoesNotContain("user-secret", string.Join('\n', fixture.Log.Messages));
     }
@@ -328,6 +341,77 @@ public sealed class VehicleStateTests
         Assert.Equal(5, fixture.Http.RequestCount);
         Assert.DoesNotContain("upstream-secret", error.Message);
         Assert.DoesNotContain("upstream-secret", string.Join('\n', fixture.Log.Messages));
+    }
+
+    [Theory]
+    [InlineData("{\"coord\":{\"lat\":0,\"lon\":0}}", 0.0, 0.0)]
+    [InlineData("{\"coord\":{\"lat\":\"-45.5\",\"lon\":\"120.5\"}}", -45.5, 120.5)]
+    [InlineData("{\"coord\":{\"lat\":91,\"lon\":10}}", null, null)]
+    [InlineData("{\"coord\":{\"lat\":12,\"lon\":181}}", null, null)]
+    [InlineData("{\"coord\":{\"lat\":12}}", null, null)]
+    [InlineData("{\"coord\":{\"lat\":\"NaN\",\"lon\":10}}", null, null)]
+    [InlineData("{}", null, null)]
+    public void ParkedLocationRequiresAValidCoordinatePair(string payload, double? latitude, double? longitude)
+    {
+        var state = new VehicleState { VehicleId = "vehicle-a", Vin = "SANITIZED-VIN", BridgeUpdatedAt = DateTimeOffset.UtcNow };
+        using var document = JsonDocument.Parse(payload);
+        var result = VehicleStateParser.WithLocation(state, document.RootElement);
+        Assert.Equal(latitude, result.Latitude); Assert.Equal(longitude, result.Longitude);
+        Assert.Equal(state.VehicleUpdatedAt, result.VehicleUpdatedAt);
+        Assert.Equal(state.BridgeUpdatedAt, result.BridgeUpdatedAt);
+        using var serialized = JsonDocument.Parse(HyundaiBridge.Mqtt.Contract.Serialize(result));
+        if (latitude.HasValue) Assert.Equal(latitude, serialized.RootElement.GetProperty("latitude").GetDouble());
+        else Assert.Equal(JsonValueKind.Null, serialized.RootElement.GetProperty("latitude").ValueKind);
+        var existing = state with { Latitude = 10, Longitude = 20 };
+        if (!latitude.HasValue) Assert.Equal(existing, VehicleStateParser.WithLocation(existing, document.RootElement));
+    }
+
+    [Theory]
+    [InlineData(401, "upstream-secret")]
+    [InlineData(403, "upstream-secret")]
+    [InlineData(404, "upstream-secret")]
+    [InlineData(429, "upstream-secret")]
+    [InlineData(500, "upstream-secret")]
+    [InlineData(200, "not-json-upstream-secret")]
+    [InlineData(200, "{\"metaInfo\":{\"retCode\":\"F\"}}")]
+    public async Task LocationFailureKeepsVehicleStateWithoutRetrying(int status, string payload)
+    {
+        using var fixture = new Fixture();
+        using var tokens = JsonDocument.Parse(AuthenticationTests.Tokens);
+        await fixture.Store.SaveAsync(HyundaiSession.Parse(tokens.RootElement, Fixture.AccountHash,
+            "01234567-89ab-cdef-0123-456789abcdef", fixture.Clock.Now), CancellationToken.None);
+        fixture.Http.Enqueue(_ => AuthenticationTests.Response(JsonSerializer.Serialize(new { accessToken = CcsToken, expiresTime = 86400 })));
+        fixture.Http.Enqueue(_ => AuthenticationTests.Response("{\"metaInfo\":{\"retCode\":\"S\"},\"data\":" + Payload + "}"));
+        fixture.Http.Enqueue(_ => AuthenticationTests.Response(payload, (HttpStatusCode)status));
+        using var client = fixture.Client();
+        var state = await client.GetStateAsync(Vehicle, CancellationToken.None);
+        Assert.Equal(73, state.BatteryPercent); Assert.Equal(0, state.Latitude); Assert.Equal(0, state.Longitude);
+        Assert.Equal(3, fixture.Http.RequestCount); Assert.Equal(0, fixture.Http.Remaining);
+        Assert.DoesNotContain("upstream-secret", string.Join('\n', fixture.Log.Messages));
+        if (status == 429)
+        {
+            var error = await Assert.ThrowsAsync<HyundaiException>(() => client.GetStateAsync(Vehicle, CancellationToken.None));
+            Assert.Equal(429, error.StatusCode); Assert.Equal(3, fixture.Http.RequestCount);
+        }
+    }
+
+    [Fact]
+    public async Task LocationReadHonorsCallerCancellation()
+    {
+        using var fixture = new Fixture(); using var cancel = new CancellationTokenSource();
+        using var tokens = JsonDocument.Parse(AuthenticationTests.Tokens);
+        await fixture.Store.SaveAsync(HyundaiSession.Parse(tokens.RootElement, Fixture.AccountHash,
+            "01234567-89ab-cdef-0123-456789abcdef", fixture.Clock.Now), CancellationToken.None);
+        fixture.Http.Enqueue(_ => AuthenticationTests.Response(JsonSerializer.Serialize(new { accessToken = CcsToken, expiresTime = 86400 })));
+        fixture.Http.Enqueue(_ => AuthenticationTests.Response("{\"metaInfo\":{\"retCode\":\"S\"},\"data\":" + Payload + "}"));
+        fixture.Http.Enqueue((HttpRequestMessage _) =>
+        {
+            cancel.Cancel();
+            return Task.FromCanceled<HttpResponseMessage>(cancel.Token);
+        });
+        using var client = fixture.Client();
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => client.GetStateAsync(Vehicle, cancel.Token));
+        Assert.Equal(3, fixture.Http.RequestCount);
     }
 
     [Theory]

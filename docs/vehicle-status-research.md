@@ -62,11 +62,31 @@ Only 0/1 and boolean opening values are supported; unknown/sentinel data remains
 HA exposes a battery measurement and opening entities on the same vehicle device,
 with no new API requests or controls.
 
-Position is already parsed from `Location.GeoCoord` and supported by the native HA
-tracker, but the actual stored response has no Location field. The inspected EU
-client obtains ordinary location from stored status; no separate ordinary cached
-location request was found there. Stored surround-view media can contain capture
-coordinates, but these are tied to a photo and are not substituted for vehicle status.
+Position embedded in `Location.GeoCoord` is supported by the native HA tracker,
+but the inspected vehicle-status response has no Location field. This was the
+reason location was initially absent.
+
+On 2026-11-03, a read-only probe verified HTTP 200 and `metaInfo.retCode = S` from
+`GET /gspa/v1/location/vehicles/{vehicleId}/stored-status` on the Hyundai EU GSPA
+host. Its `data.coord.lat` / `data.coord.lon` fields are numbers; the response also
+includes `time`, heading, altitude and speed. No wake/update request was sent and
+no precise coordinates were logged or saved as fixtures.
+
+The adapter now reads this cached parked location after each successful cached
+vehicle-status read, using the same CCS bearer token, protocol headers and stamp.
+It publishes valid coordinate pairs in the existing v1 latitude/longitude fields;
+the existing HA GPS tracker needs no Hyundai-specific changes. Normal polling
+remains every ten minutes. This is last-known parked location, not live tracking;
+the vehicle-status timestamp does not establish the location's observation time.
+An unavailable or malformed location response does not discard useful vehicle
+state. Existing valid embedded coordinates remain the fallback, otherwise location
+is null. Account rate-limit cooldown still applies, and location is not retried
+within the read. Raw diagnostic vehicle JSON continues to mask location.
+
+Reference: the community's reverse-engineered [OneApp endpoint research and
+attached OpenAPI schema](https://github.com/Hyundai-Kia-Connect/hyundai_kia_connect_api/issues/1145).
+This endpoint is undocumented by Hyundai. Stored surround-view photo coordinates
+are not substituted for parked location.
 
 Climate target and defrost parsing also already exist. The current driver's target
 is OFF and blower speed is zero; no measured cabin temperature is present. Upstream

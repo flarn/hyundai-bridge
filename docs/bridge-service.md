@@ -115,3 +115,9 @@ The .NET broker test checks retained documents, retained-control rejection, corr
 Container verification uses dummy credentials and an internal Docker network without Internet access: API failure/backoff, non-root/private storage, read-only filesystem, broker restart, abrupt Last Will, graceful stop/start and durable volume. These checks do not constitute Hyundai vehicle verification or a production HA deployment.
 
 The status dashboard includes the latest successful cached vehicle-status response as formatted JSON. Identifiers, tokens/password fields and location are masked before entering diagnostic storage. This diagnostic response is not part of the normalized MQTT/HA contract. Viewing it does not contact Hyundai.
+
+Each successful cached status read also requests Hyundai's cached parked location.
+Valid latitude/longitude pairs use the existing MQTT v1 fields and native HA GPS
+tracker. Normal polling remains ten minutes, with no automatic wake request.
+Location failure leaves the successful vehicle-state read usable; see the
+[location research](vehicle-status-research.md).

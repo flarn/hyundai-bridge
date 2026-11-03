@@ -82,6 +82,14 @@ internal static class VehicleStateParser
         };
     }
 
+    internal static VehicleState WithLocation(VehicleState state, JsonElement location)
+    {
+        var latitude = Number(At(location, "coord.lat"));
+        var longitude = Number(At(location, "coord.lon"));
+        return latitude is >= -90 and <= 90 && longitude is >= -180 and <= 180
+            ? state with { Latitude = latitude, Longitude = longitude } : state;
+    }
+
     internal static JsonElement At(JsonElement element, string path)
     {
         foreach (var name in path.Split('.'))

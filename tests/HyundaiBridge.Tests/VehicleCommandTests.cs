@@ -110,6 +110,7 @@ public sealed class VehicleCommandTests
             return Response(Result("SUCCESS"), HttpStatusCode.Accepted);
         });
         f.Http.Enqueue(_ => Response(State()));
+        f.Http.Enqueue(_ => Response("{\"metaInfo\":{\"retCode\":\"S\"},\"data\":{}}"));
         var state = await client.ExecuteCommandAsync(new("vehicle-a", Guid.NewGuid(), action, 21.5, defrost),
             () => { accepted = true; return Task.CompletedTask; }, CancellationToken.None);
         Assert.True(accepted); Assert.Equal(73, state!.BatteryPercent); Assert.Equal(0, f.Http.Remaining);
@@ -161,6 +162,7 @@ public sealed class VehicleCommandTests
     {
         using var f = new Fixture(); using var client = await Ready(f, null);
         Exchange(f); f.Http.Enqueue(_ => Response(State()));
+        f.Http.Enqueue(_ => Response("{\"metaInfo\":{\"retCode\":\"S\"},\"data\":{}}"));
         f.Http.Enqueue(async request =>
         {
             Assert.EndsWith("/prewakeup", request.RequestUri!.AbsolutePath);
@@ -170,11 +172,13 @@ public sealed class VehicleCommandTests
             return Response(Accepted, HttpStatusCode.Accepted);
         });
         f.Http.Enqueue(_ => Response(State()));
+        f.Http.Enqueue(_ => Response("{\"metaInfo\":{\"retCode\":\"S\"},\"data\":{}}"));
         f.Http.Enqueue(_ => Response(State("20261006120100.000")));
+        f.Http.Enqueue(_ => Response("{\"metaInfo\":{\"retCode\":\"S\"},\"data\":{}}"));
         var state = await client.ExecuteCommandAsync(new("vehicle-a", Guid.NewGuid(), "refresh"),
             () => Task.CompletedTask, CancellationToken.None);
         Assert.Equal(DateTimeOffset.Parse("2026-10-06T12:01:00Z"), state!.VehicleUpdatedAt);
-        Assert.Equal(6, f.Http.RequestCount); Assert.Equal(0, f.Http.Remaining);
+        Assert.Equal(9, f.Http.RequestCount); Assert.Equal(0, f.Http.Remaining);
     }
 
     [Fact]
@@ -187,10 +191,11 @@ public sealed class VehicleCommandTests
             f.Http.Enqueue(_ => Response(Accepted));
             f.Http.Enqueue(_ => Response(Result("SUCCESS")));
             f.Http.Enqueue(_ => Response(State()));
+            f.Http.Enqueue(_ => Response("{\"metaInfo\":{\"retCode\":\"S\"},\"data\":{}}"));
             await client.ExecuteCommandAsync(new("vehicle-a", Guid.NewGuid(), "charging/stop"),
                 () => Task.CompletedTask, CancellationToken.None);
         }
-        Assert.Equal(9, f.Http.RequestCount); Assert.Equal(0, f.Http.Remaining);
+        Assert.Equal(11, f.Http.RequestCount); Assert.Equal(0, f.Http.Remaining);
     }
 
     [Fact]

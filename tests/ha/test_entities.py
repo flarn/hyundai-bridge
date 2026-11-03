@@ -47,6 +47,7 @@ async def test_native_entities_and_single_vehicle_device(hass, bridge):
     assert states["ac_charge_limit"].state == "80"
     assert states["ac_charge_limit"].attributes["step"] == 10
     assert states["location"].attributes["latitude"] == 59.4
+    assert states["location"].attributes["longitude"] == 18.1
     assert states["batteryPercent"].attributes["data_freshness"] == "stale"
 
 
