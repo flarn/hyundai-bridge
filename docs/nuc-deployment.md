@@ -1,5 +1,31 @@
 # NUC deployment
 
+## Cached parked location — 2026-11-03
+
+Source `fea7608`, image `registry.local/hyundai-bridge:20261103-cached-location`,
+pinned to `sha256:ffe335aab581babbcd69379ded8db8268ffe4e6524f567d5520adbee5a244ab3`.
+Only the Hyundai image reference changed in the existing Compose project. The
+preceding Compose file is preserved as `compose.pre-location-20261103.yaml` on the
+NUC; rollback restores its image `cfac289c…` and recreates only this service.
+
+The bridge started at 10:08:11 UTC, reused its stored session without login or
+renewal, discovered one vehicle and connected MQTT. Both cached vehicle status
+and the separate cached parked-location request returned HTTP 200. Zero request
+failures; next ordinary state poll 10:18:11 UTC. No vehicle wake or control was
+sent. Credentials, volume, ports and security settings were preserved.
+
+A temporary read-only MQTT observer verified valid latitude and longitude in
+the retained normalized state and both fields in the retained manifest. These
+enable the existing native HA GPS tracker without changing MQTT v1 or the HA
+component. No coordinates were printed. Production HA itself was not inspected.
+Temporary probe/observer files were removed from the NUC and container.
+
+Validation: 150 .NET tests passed (three optional broker/HA checks skipped),
+84 HA tests passed (two optional broker checks skipped), Ruff and diff checks
+passed. Coverage includes stamped cached GET requests/token reuse, valid and
+missing coordinate pairs, unavailable/rejected/malformed location responses,
+account rate-limit cooldown, caller cancellation and native tracker mapping.
+
 Target: Docker host `ha-bridges`, `192.168.1.67`, following the existing stacks under `/opt/ha-bridges`. Suggested stack directory: `/opt/ha-bridges/hyundai-bridge`.
 
 ## Initial deployment — 2026-10-07
