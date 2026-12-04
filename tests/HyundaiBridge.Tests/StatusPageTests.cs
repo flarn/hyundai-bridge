@@ -93,7 +93,7 @@ public sealed class StatusPageTests
     }
 
     [Fact]
-    public async Task StatusHttpRoutesServeAssetsAndSnapshotsWithoutTriggeringOperations()
+    public async Task StatusHttpRoutesServeSnapshotsWithoutTriggeringOperations()
     {
         var builder = WebApplication.CreateSlimBuilder(new WebApplicationOptions { Args = [] });
         builder.Logging.ClearProviders();
@@ -118,10 +118,11 @@ public sealed class StatusPageTests
             Assert.Equal(0, data.RootElement.GetProperty("vehicleCount").GetInt32());
             Assert.Equal(0, data.RootElement.GetProperty("requestCount").GetInt64());
             Assert.Equal(0, stats.Snapshot(false).RequestCount);
-            Assert.Contains("Koll på anslutningen", await http.GetStringAsync("/"));
-            Assert.Contains("Senaste bilstatus · JSON", await http.GetStringAsync("/"));
-            Assert.Contains("connection-grid", await http.GetStringAsync("/app.css"));
-            Assert.Contains("fetch('/api/status'", await http.GetStringAsync("/app.js"));
+            foreach (var route in new[] { "/", "/app.css", "/app.js" })
+            {
+                using var retired = await http.GetAsync(route);
+                Assert.Equal(HttpStatusCode.NotFound, retired.StatusCode);
+            }
             using var command = await http.PostAsync("/api/status", new StringContent("{}"));
             Assert.Equal(HttpStatusCode.MethodNotAllowed, command.StatusCode);
             using var unknown = await http.GetAsync("/session.json");
