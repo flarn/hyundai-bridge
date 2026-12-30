@@ -10,12 +10,23 @@ namespace HyundaiBridge.Tests;
 
 public sealed class AuthenticationTests
 {
-    [Fact]
-    public async Task PasswordLoginEncryptsPasswordAndReturnsNormalizedVehicles()
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task PasswordLoginEncryptsPasswordAndReturnsNormalizedVehicles(bool rejectedRefresh)
     {
         using var fixture = new Fixture();
         using var apiHandler = new ScriptedHttp();
         using var api = new HttpClient(apiHandler);
+        if (rejectedRefresh)
+        {
+            await fixture.Store.SaveAsync(fixture.Session(fixture.Clock.Now), CancellationToken.None);
+            apiHandler.Enqueue(request =>
+            {
+                Assert.Equal("/auth/v2/token-refresh", request.RequestUri!.AbsolutePath);
+                return Response("", HttpStatusCode.Unauthorized);
+            });
+        }
         using var rsa = RSA.Create(2048);
         var key = rsa.ExportParameters(false);
         fixture.Http.Enqueue(request =>
@@ -48,6 +59,8 @@ public sealed class AuthenticationTests
             Assert.True(request.Headers.Contains("X-Fingerprint"));
             Assert.Equal("?code=code%2Bvalue", request.RequestUri!.Query);
             Assert.Equal("com.hyundai.oneapp.eu", request.Headers.GetValues("client-id").Single());
+            if (rejectedRefresh)
+                Assert.Equal("device-uuid", request.Headers.GetValues("client-device-id").Single());
             return Response(Tokens);
         });
         apiHandler.Enqueue(request =>
@@ -61,7 +74,7 @@ public sealed class AuthenticationTests
         using var client = fixture.Client(api: api);
         var vehicles = await client.GetVehiclesAsync(CancellationToken.None);
         Assert.Equal(3, fixture.Http.RequestCount);
-        Assert.Equal(2, apiHandler.RequestCount);
+        Assert.Equal(rejectedRefresh ? 3 : 2, apiHandler.RequestCount);
         var vehicle = Assert.Single(vehicles);
         Assert.Equal("vehicle-a", vehicle.VehicleId);
         Assert.Equal("SANITIZED-VIN", vehicle.Vin);
@@ -76,7 +89,7 @@ public sealed class AuthenticationTests
             Assert.DoesNotContain(secret, string.Join('\n', fixture.Log.Messages));
         Assert.Equal(0, fixture.Http.Remaining);
         var status = client.Statistics.Snapshot(false);
-        Assert.Equal(5, status.RequestCount);
+        Assert.Equal(rejectedRefresh ? 6 : 5, status.RequestCount);
         Assert.Equal(1, status.Logins);
         Assert.Equal("login", status.SessionSource);
         Assert.Equal(saved.ExpiresAt, status.SessionExpiresAt);
@@ -123,16 +136,48 @@ public sealed class AuthenticationTests
     }
 
     [Fact]
+    public async Task TenMinutePollingRenewsAtFiftyMinutesBeforeAccessTokenExpires()
+    {
+        using var fixture = new Fixture();
+        var initial = fixture.Session(fixture.Clock.Now.AddSeconds(3599));
+        await fixture.Store.SaveAsync(initial, CancellationToken.None);
+        using var client = fixture.Client();
+        fixture.Clock.Now = fixture.Clock.Now.AddMinutes(40);
+        fixture.Http.Enqueue(_ => Response(Vehicles));
+        Assert.Single(await client.GetVehiclesAsync(CancellationToken.None));
+        Assert.Equal(0, client.Statistics.Snapshot(false).Renewals);
+
+        fixture.Clock.Now = fixture.Clock.Now.AddMinutes(10);
+        fixture.Http.Enqueue(request =>
+        {
+            Assert.True(fixture.Clock.Now < initial.ExpiresAt);
+            Assert.Equal("/auth/v2/token-refresh", request.RequestUri!.AbsolutePath);
+            Assert.Null(request.Headers.Authorization);
+            return Response(Tokens);
+        });
+        fixture.Http.Enqueue(_ => Response(Vehicles));
+        Assert.Single(await client.GetVehiclesAsync(CancellationToken.None));
+        Assert.Equal(1, client.Statistics.Snapshot(false).Renewals);
+        Assert.Equal(0, client.Statistics.Snapshot(false).Logins);
+    }
+
+    [Fact]
     public async Task ExpiringSessionRefreshesFullSetAndPersistsRotatedCookie()
     {
         using var fixture = new Fixture();
-        var initial = fixture.Session(fixture.Clock.Now.AddSeconds(60));
+        var initial = fixture.Session(fixture.Clock.Now.AddSeconds(-1));
         await fixture.Store.SaveAsync(initial, CancellationToken.None);
         fixture.Http.Enqueue(async request =>
         {
             Assert.Equal("/auth/v2/token-refresh", request.RequestUri!.AbsolutePath);
             Assert.True(request.Headers.Contains("X-Fingerprint"));
+            Assert.Equal(initial.DeviceId, request.Headers.GetValues("client-device-id").Single());
+            foreach (var header in new[] { "Authorization", "Authentication", "exchangeable-token", "non-ccs-token", "Cookie" })
+                Assert.False(request.Headers.Contains(header), header);
             using var body = JsonDocument.Parse(await request.Content!.ReadAsStringAsync());
+            Assert.Equal("cci-access", body.RootElement.GetProperty("accessToken").GetString());
+            Assert.Equal("nonccs", body.RootElement.GetProperty("nonCcsToken").GetString());
+            Assert.Equal("exch-access", body.RootElement.GetProperty("exchangeableAccessToken").GetString());
             Assert.Equal("refresh-secret", body.RootElement.GetProperty("refreshToken").GetString());
             Assert.Equal("exch-refresh", body.RootElement.GetProperty("exchangeableRefreshToken").GetString());
             Assert.Equal("nonccs-refresh", body.RootElement.GetProperty("nonCcsRefreshToken").GetString());
@@ -153,6 +198,22 @@ public sealed class AuthenticationTests
         Assert.Equal("rotated-exchangeable", saved.ExchangeableAccessToken);
         Assert.Equal(initial.DeviceId, saved.DeviceId);
         Assert.Equal(1, client.Statistics.Snapshot(false).Renewals);
+
+        fixture.Clock.Now = saved.ExpiresAt.AddSeconds(1);
+        fixture.Http.Enqueue(async request =>
+        {
+            using var body = JsonDocument.Parse(await request.Content!.ReadAsStringAsync());
+            Assert.Equal("rotated-refresh", body.RootElement.GetProperty("refreshToken").GetString());
+            Assert.Equal("rotated-exchangeable", body.RootElement.GetProperty("exchangeableAccessToken").GetString());
+            return Response("""{"accessToken":"new-access","expiresIn":3599}""");
+        });
+        fixture.Http.Enqueue(_ => Response(Vehicles));
+        using var restarted = fixture.Client();
+        Assert.Single(await restarted.GetVehiclesAsync(CancellationToken.None));
+        var renewed = await fixture.Store.LoadAsync(Fixture.AccountHash, CancellationToken.None);
+        Assert.Equal("new-access", renewed!.AccessToken);
+        Assert.Equal("rotated-refresh", renewed.RefreshToken);
+        Assert.Equal("rotated-exchangeable", renewed.ExchangeableAccessToken);
     }
 
     [Theory]
@@ -310,9 +371,9 @@ public sealed class AuthenticationTests
     [Theory]
     [InlineData(-1, true)]
     [InlineData(0, true)]
-    [InlineData(119, true)]
-    [InlineData(120, true)]
-    [InlineData(121, false)]
+    [InlineData(719, true)]
+    [InlineData(720, true)]
+    [InlineData(721, false)]
     public void ExpiryDecisionUsesCciLifetimeAndMargin(int seconds, bool expected)
     {
         using var fixture = new Fixture();

@@ -40,6 +40,7 @@ class BridgeRuntime:
         self._identities: dict[str, str] = {}
         self._unsubscribes: list = []
         self._vehicle_subscriptions: dict[str, list] = {}
+        self._manifest_lock = asyncio.Lock()
         self._stopped = False
         self._pending: dict[str, tuple[str, str, asyncio.Future]] = {}
 
@@ -96,6 +97,10 @@ class BridgeRuntime:
                     result["status"] = "unknown"
 
     async def _manifest(self, message) -> None:
+        async with self._manifest_lock:
+            await self._reconcile(message)
+
+    async def _reconcile(self, message) -> None:
         if self._stopped:
             return
         try:
@@ -116,28 +121,60 @@ class BridgeRuntime:
         except (ValueError, TypeError):
             _LOGGER.warning("Ignoring invalid bridge manifest")
             return
-        self.name, self.vehicles = name, vehicles
-        self._identities.update({key: info.vin for key, info in vehicles.items()})
         for vehicle_id in self._vehicle_subscriptions.keys() - vehicles.keys():
             for unsubscribe in self._vehicle_subscriptions.pop(vehicle_id):
                 unsubscribe()
-        # Subscribe only after knowing identity; retained state cannot be lost
-        # just because it arrived before the retained manifest at startup.
-        for vehicle_id in vehicles.keys() - self._vehicle_subscriptions.keys():
-            subscriptions = self._vehicle_subscriptions[vehicle_id] = []
-            for suffix, handler in (
-                ("state", self._state),
-                ("availability", self._vehicle_availability),
-                ("command-result", self._command_result),
-            ):
+            self.vehicles.pop(vehicle_id)
+        self.name = name
+        self._identities = identities
+        # Apply capability revocations before any new subscription can suspend or fail.
+        for vehicle_id in self._vehicle_subscriptions:
+            self.vehicles[vehicle_id] = vehicles[vehicle_id]
+        try:
+            for vehicle_id, info in vehicles.items():
+                if vehicle_id not in self._vehicle_subscriptions:
+                    await self._subscribe_vehicle(vehicle_id, info)
+                    if self._stopped:
+                        return
+        finally:
+            if not self._stopped:
+                self._notify()
+
+    async def _subscribe_vehicle(self, vehicle_id: str, info: VehicleInfo) -> None:
+        # Hold the latest retained message per topic until all three are ready.
+        subscriptions = []
+        pending = {}
+        handlers = {
+            "state": self._state,
+            "availability": self._vehicle_availability,
+            "command-result": self._command_result,
+        }
+
+        @callback
+        def receive(message):
+            suffix = message.topic.rsplit("/", 1)[-1]
+            if self._vehicle_subscriptions.get(vehicle_id) is subscriptions:
+                handlers[suffix](message)
+            else:
+                pending[suffix] = message
+
+        try:
+            for suffix in handlers:
                 unsubscribe = await mqtt.async_subscribe(
-                    self.hass, f"{PREFIX}/{vehicle_id}/{suffix}", handler, qos=1
+                    self.hass, f"{PREFIX}/{vehicle_id}/{suffix}", receive, qos=1
                 )
-                if self._stopped:
-                    unsubscribe()
-                    return
                 subscriptions.append(unsubscribe)
-        self._notify()
+                if self._stopped:
+                    return
+            self._vehicle_subscriptions[vehicle_id] = subscriptions
+            self.vehicles[vehicle_id] = info
+        finally:
+            if vehicle_id not in self._vehicle_subscriptions:
+                for unsubscribe in subscriptions:
+                    unsubscribe()
+        for suffix, message in pending.items():
+            handlers[suffix](message)
+        pending.clear()
 
     @callback
     def _bridge_availability(self, message) -> None:

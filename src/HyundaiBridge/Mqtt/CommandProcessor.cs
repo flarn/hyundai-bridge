@@ -94,7 +94,7 @@ internal sealed class CommandProcessor(CommandJournal journal, TimeProvider time
                 else backendGate.Release();
             }
         }
-        journal.Data.Commands[command.CommandId] = marker with { Result = result, InProgress = false };
+        journal.Complete(marker with { Result = result });
         await journal.SaveAsync(CancellationToken.None);
         await publish(result);
     }

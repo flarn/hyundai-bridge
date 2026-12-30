@@ -16,7 +16,8 @@ internal sealed class HyundaiSession
     public string NonCcsRefreshToken { get; init; } = "";
     public string IdToken { get; init; } = "";
 
-    internal bool NeedsRefresh(DateTimeOffset now) => ExpiresAt <= now.AddMinutes(2);
+    // Allow one full ten-minute state poll interval plus two minutes of slack.
+    internal bool NeedsRefresh(DateTimeOffset now) => ExpiresAt <= now.AddMinutes(12);
 
     internal Dictionary<string, string> RefreshPayload() => new()
     {

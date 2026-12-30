@@ -361,7 +361,9 @@ internal sealed class HyundaiClient(HttpClient http, HttpClient apiHttp, Session
         }
         try
         {
-            using var request = CciAuthRequest("v2/token-refresh", session);
+            // The signed body carries the full token set. A bearer header can
+            // already be expired when the next ten-minute poll runs.
+            using var request = CciAuthRequest("v2/token-refresh", null, session.DeviceId);
             request.Content = JsonContent.Create(session.RefreshPayload());
             using var response = await SendAsync(request, "refresh", cancellationToken);
             var data = await ReadJsonAsync(response, "Token refresh", cancellationToken);

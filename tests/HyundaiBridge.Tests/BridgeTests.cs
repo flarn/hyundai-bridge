@@ -143,6 +143,61 @@ public sealed class BridgeTests
     }
 
     [Fact]
+    public async Task LegacyJournalMigratesInFileOrderAndInvalidFifoFailsClosed()
+    {
+        using var fixture = new CommandFixture();
+        var ids = new[] { Guid.NewGuid(), Guid.NewGuid() };
+        var file = Path.Combine(fixture.Directory, "commands.json");
+        var commands = ids.ToDictionary(id => id, id => new StoredCommand("example-ev", new string('a', 64),
+            new(id, "unlock", "completed"), false));
+        await File.WriteAllTextAsync(file, JsonSerializer.Serialize(new
+        {
+            Version = 1, Commands = commands, RefreshNotBefore = new { }
+        }));
+        var migrated = new CommandJournal(fixture.Directory);
+        await migrated.LoadAsync(CancellationToken.None);
+        Assert.Equal(2, migrated.Data.Version);
+        Assert.Equal(ids, migrated.Data.TerminalOrder);
+        migrated.Data.TerminalOrder = new([ids[0], ids[0]]);
+        await migrated.SaveAsync(CancellationToken.None);
+        await Assert.ThrowsAsync<IOException>(() => new CommandJournal(fixture.Directory).LoadAsync(CancellationToken.None));
+    }
+
+    [Fact]
+    public async Task JournalEvictsOldestTerminalCommandsAcrossReloadAndRejectsRecentReplays()
+    {
+        using var fixture = new CommandFixture();
+        var ids = Enumerable.Range(0, 2056).Select(_ => Guid.NewGuid()).ToArray();
+        foreach (var id in ids.Take(2048))
+            fixture.Journal.Complete(new("example-ev", new string('a', 64), new(id, "unlock", "completed"), false));
+        await fixture.Journal.SaveAsync(CancellationToken.None);
+        var calls = 0;
+        var journal = fixture.Journal;
+        foreach (var id in ids.Skip(2048))
+        {
+            var processor = new CommandProcessor(journal, fixture.Clock, fixture.Gate,
+                NullLogger<CommandProcessor>.Instance, (_, _, _) => { calls++; return Task.FromResult<VehicleState?>(null); });
+            await processor.ProcessAsync(new("example-ev", id, "unlock"), TestVehicle.Metadata(),
+                _ => Task.CompletedTask, _ => Task.CompletedTask, CancellationToken.None);
+            if (id == ids[2051] || id == ids[^1])
+            {
+                journal = new CommandJournal(fixture.Directory);
+                await journal.LoadAsync(CancellationToken.None);
+            }
+        }
+        Assert.Equal(8, calls);
+        Assert.Equal(ids.Skip(8), journal.Data.TerminalOrder);
+        Assert.Equal(2048, journal.Data.Commands.Count);
+        var replay = new CommandProcessor(journal, fixture.Clock, fixture.Gate,
+            NullLogger<CommandProcessor>.Instance, (_, _, _) => { calls++; return Task.FromResult<VehicleState?>(null); });
+        foreach (var id in ids.Skip(2048))
+            await replay.ProcessAsync(new("example-ev", id, "unlock"), TestVehicle.Metadata(),
+                result => { Assert.Equal("completed", result.Status); return Task.CompletedTask; },
+                _ => Task.CompletedTask, CancellationToken.None);
+        Assert.Equal(8, calls);
+    }
+
+    [Fact]
     public async Task AcceptedIsReportedSeparatelyAndDuplicatesSurviveRestart()
     {
         using var fixture = new CommandFixture();

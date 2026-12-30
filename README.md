@@ -56,7 +56,7 @@ dotnet test HyundaiBridge.slnx
 
 Discovery prints normalized vehicle metadata as JSON to stdout, including VIN where provided. Structured operational logs go to stderr. Exit codes: 0 = vehicles returned, 2 = configuration error, 3 = API/network/session error, 4 = no linked vehicles, 130 = cancellation. Discovery does not wake a vehicle or issue remote controls.
 
-Successful CCI token sets are reused and refreshed with a two-minute expiry margin. A rejected refresh permits one full login; transport failures, rate limits and changed response schemas do not trigger repeated password login. A discovery 401 permits one refresh and one retry; a 403 is reported without a login loop.
+Successful CCI token sets are reused and refreshed with a 12-minute expiry margin to cover the ten-minute polling interval. A rejected refresh permits one full login; transport failures, rate limits and changed response schemas do not trigger repeated password login. A discovery 401 permits one refresh and one retry; a 403 is reported without a login loop.
 
 Session tokens are confidential. On macOS/Linux, the dedicated session directory is restricted to its owner (0700) and its atomically replaced token file is 0600. Passwords are never persisted. Tokens are plaintext on disk: use an owner-only directory on an encrypted disk/volume, exclude it from shared backups and protect any future Docker volume equally. File permissions are not encryption. This phase supports macOS/Linux, not Windows secret storage. Run one process per session directory.
 
